@@ -147,8 +147,23 @@ footer{margin-top:1.6rem;color:var(--gedaempft);font-size:.8rem;text-align:cente
     <h2>Claude ist nicht angemeldet</h2>
     <p style="margin:0 0 .8rem">Die Anmeldung der Claude-CLI ist abgelaufen. Solange das so ist, schreibt der Bot keine Beiträge,
       auch nicht der automatische Lauf um 8:00.</p>
+
+    <p style="margin:0 0 .4rem"><b>Dauerhaft lösen (empfohlen):</b> ein Token, der ein Jahr gilt, statt einer Anmeldung, die nach wenigen Wochen abläuft.</p>
+    <ol class="schritte" style="margin-top:.2rem">
+      <li>Auf <b>Token erzeugen</b> klicken. Es öffnet sich ein Fenster und danach der Browser, dort mit deinem Claude-Konto bestätigen.</li>
+      <li>Das Fenster zeigt danach eine lange Zeichenkette, die mit <code>sk-ant-</code> beginnt. Markieren, mit Rechtsklick kopieren.</li>
+      <li>Hier einfügen und auf <b>Speichern</b> klicken. Die App prüft den Token sofort.</li>
+    </ol>
     <div class="steuerung">
-      <button id="anmelden">Bei Claude anmelden</button>
+      <button class="zweit" id="token_erzeugen">Token erzeugen</button>
+      <div style="flex:1 1 240px"><input type="password" id="claude_token" maxlength="500" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"></div>
+      <button id="token_speichern">Speichern</button>
+    </div>
+    <p class="hinweis" id="token_hinweis">Der Token bleibt auf diesem PC, außerhalb des Projektordners, und wird nie hochgeladen.</p>
+
+    <p style="margin:1rem 0 .4rem"><b>Oder nur für jetzt:</b> neu anmelden, hält wieder ein paar Wochen.</p>
+    <div class="steuerung">
+      <button class="zweit" id="anmelden">Bei Claude anmelden</button>
       <span class="hinweis" id="anmelden_hinweis" style="margin:0">Öffnet ein Fenster. Dort im Browser anmelden, danach verschwindet dieser Hinweis von selbst.</span>
     </div>
   </section>
@@ -703,6 +718,38 @@ $('plus10').onclick = () => { $('anzahl').value = 10; schaetzen(); erzeugen(10);
 $('starten').onclick = () => erzeugen(Math.max(1, Math.min(50, Number($('anzahl').value) || 1)));
 $('anzahl').oninput = schaetzen;
 $('neuladen').onclick = () => { laden(); schaetzen(); besucherLaden(true); };
+
+$('token_erzeugen').onclick = async () => {
+  try {
+    await fetch('/api/claude-dauerhaft', { method: 'POST', headers: { 'x-streamtipp': '1' } });
+    $('token_hinweis').textContent = 'Fenster geöffnet. Nach der Bestätigung im Browser den Token dort kopieren und hier einfügen.';
+  } catch {
+    $('token_hinweis').textContent = 'Das Fenster ließ sich nicht öffnen. Im Terminal "claude setup-token" ausführen.';
+  }
+};
+
+$('token_speichern').onclick = async () => {
+  const token = $('claude_token').value.trim();
+  if (!token) { $('token_hinweis').textContent = 'Bitte zuerst den Token einfügen.'; return; }
+  $('token_speichern').disabled = true;
+  $('token_hinweis').textContent = 'Prüfe den Token mit einem kurzen Test bei Claude …';
+  try {
+    const r = await fetch('/api/claude-token', {
+      method: 'POST',
+      headers: { 'x-streamtipp': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    const e = await r.json();
+    if (!r.ok || e.fehler) throw new Error(e.fehler || 'HTTP ' + r.status);
+    $('claude_token').value = '';
+    $('token_hinweis').textContent = 'Gespeichert und geprüft. Der Bot schreibt ab jetzt wieder.';
+    laden();
+  } catch (err) {
+    $('token_hinweis').textContent = err.message;
+  } finally {
+    $('token_speichern').disabled = false;
+  }
+};
 
 $('anmelden').onclick = async () => {
   try {

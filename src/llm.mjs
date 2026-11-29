@@ -65,9 +65,68 @@ export function anmeldungsFehler() {
   return e;
 }
 
+// Dauer-Token. Die normale Anmeldung lief zweimal nach zwei bis vier Wochen ab
+// (11.10. und 16.11.2026), beide Male standen die Artikel danach wochenlang
+// still. "claude setup-token" erzeugt einen Token, der ein Jahr gilt und nicht
+// erneuert werden muss. Er liegt außerhalb des Projektordners, damit er nie in
+// einen Commit geraten kann, und geht nur an die Claude-Aufrufe des Bots.
+const PRIVAT = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Streamtipp');
+const DAUERTOKEN = path.join(PRIVAT, 'claude-token.txt');
+const TOKEN_FORM = /^sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,400}$/;
+
+function dauerToken() {
+  try {
+    const t = fs.readFileSync(DAUERTOKEN, 'utf8').trim();
+    return TOKEN_FORM.test(t) ? t : '';
+  } catch {
+    return '';
+  }
+}
+
+export const dauerTokenVorhanden = () => Boolean(dauerToken());
+
+export function dauerTokenSpeichern(token) {
+  const t = String(token || '').trim();
+  if (!TOKEN_FORM.test(t)) return false;
+  fs.mkdirSync(PRIVAT, { recursive: true });
+  fs.writeFileSync(DAUERTOKEN, t, { mode: 0o600 });
+  anmeldungMerken(false);
+  return true;
+}
+
+export function dauerTokenLoeschen() {
+  try { fs.rmSync(DAUERTOKEN, { force: true }); } catch { /* egal */ }
+}
+
+function claudeUmgebung() {
+  const t = dauerToken();
+  return t ? { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: t } : process.env;
+}
+
+// Merkt sich, ob der letzte Claude-Aufruf an der Anmeldung gescheitert ist.
+// Die App liest das, auch wenn sie zu dem Zeitpunkt nicht offen war.
+const ANMELDE_MARKER = path.join(PRIVAT, 'anmeldung-fehlt.json');
+
+function anmeldungMerken(fehlt) {
+  try {
+    if (fehlt) {
+      fs.mkdirSync(PRIVAT, { recursive: true });
+      fs.writeFileSync(ANMELDE_MARKER, JSON.stringify({ seit: new Date().toISOString() }));
+    } else {
+      fs.rmSync(ANMELDE_MARKER, { force: true });
+    }
+  } catch { /* egal */ }
+}
+
+export function anmeldungFehltSeit() {
+  try { return JSON.parse(fs.readFileSync(ANMELDE_MARKER, 'utf8')).seit || null; } catch { return null; }
+}
+
 // Fragt die CLI nach ihrem Anmeldestatus. Kostet kein Kontingent.
 // Ergebnis: true, false oder null, wenn sich das nicht feststellen lässt.
+// Mit Dauer-Token zählt, ob der letzte echte Aufruf geklappt hat.
 export function claudeAngemeldet() {
+  if (dauerToken()) return Promise.resolve(!anmeldungFehltSeit());
   return new Promise((resolve) => {
     let aus = '';
     let kind;
@@ -220,14 +279,15 @@ function cliOptionen() {
 // in diesen Schaltern nichts Lesbares vorfinden wuerde.
 const ABSCHOTTUNG = '--tools "" --strict-mcp-config --setting-sources "" --disable-slash-commands --no-session-persistence --permission-mode dontAsk';
 
-function viaCli(prompt) {
+function viaCli(prompt, { pruefen = false } = {}) {
   const bin = claudeBinaer();
 
   // Unter Windows ist "claude" eine .cmd, die nur ueber die Shell startet.
   // Deshalb ein fertiger Kommandostring statt getrennter Argumente: so
   // bleibt der Aufruf identisch und Node warnt nicht wegen shell + args.
   // Der Prompt geht ueber stdin, nie ueber die Kommandozeile.
-  const command = `"${bin}" -p --output-format json ${ABSCHOTTUNG}${cliOptionen()}`;
+  // Zum Prüfen der Anmeldung reicht das kleinste Modell.
+  const command = `"${bin}" -p --output-format json ${ABSCHOTTUNG}${pruefen ? ' --model haiku' : cliOptionen()}`;
   const leererOrdner = fs.mkdtempSync(path.join(os.tmpdir(), 'streamtipp-schreiber-'));
   const aufraeumen = () => {
     try { fs.rmSync(leererOrdner, { recursive: true, force: true }); } catch { /* egal */ }
@@ -248,6 +308,7 @@ function viaCli(prompt) {
       cwd: leererOrdner,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      env: claudeUmgebung(),
     });
     child.on('close', aufraeumen);
 
@@ -265,7 +326,10 @@ function viaCli(prompt) {
 
     child.on('close', (code) => {
       const detail = (err + out).trim();
-      if (ANMELDUNG_FEHLT.test(detail)) return reject(anmeldungsFehler());
+      if (ANMELDUNG_FEHLT.test(detail)) {
+        anmeldungMerken(true);
+        return reject(anmeldungsFehler());
+      }
       if (/not recognized|nicht gefunden|command not found/i.test(detail)) {
         return reject(new Error(
           `Claude-CLI nicht aufrufbar unter "${bin}". Installieren mit ` +
@@ -283,8 +347,13 @@ function viaCli(prompt) {
       }
 
       if (parsed.is_error) {
+        if (ANMELDUNG_FEHLT.test(String(parsed.result || ''))) {
+          anmeldungMerken(true);
+          return reject(anmeldungsFehler());
+        }
         return reject(new Error(`Claude-CLI meldet Fehler: ${parsed.result || parsed.subtype || 'ohne Angabe'}`));
       }
+      anmeldungMerken(false);
 
       // Zweite Sicherung: Ein reiner Textaufruf hat genau eine Runde und keine
       // abgelehnten Werkzeuge. Alles andere heisst, das Modell hat trotz der
@@ -309,6 +378,17 @@ function viaCli(prompt) {
     child.stdin.write(prompt);
     child.stdin.end();
   });
+}
+
+// Ein winziger echter Aufruf mit dem kleinsten Modell. Nur so lässt sich
+// sicher sagen, ob ein frisch eingetragener Token funktioniert.
+export async function claudeTesten() {
+  try {
+    await viaCli('Antworte nur mit dem Wort OK.', { pruefen: true });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, fehler: err.message };
+  }
 }
 
 // --- Weg 3: Stub ------------------------------------------------------------

@@ -13,7 +13,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { ROOT, loadConfig, log } from './util.mjs';
 import { sicherStagen, pruefeVorCommit } from './schutz.mjs';
 
@@ -35,6 +35,14 @@ function writeLog(lines) {
 
 function git(args) {
   return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+// Fehlt die Claude-Anmeldung, öffnet sich die App mit der roten Warnkarte.
+// Ein Eintrag im Protokoll allein ist zweimal wochenlang niemandem aufgefallen.
+function appOeffnen() {
+  try {
+    spawn('wscript.exe', [path.join(ROOT, 'start-app.vbs')], { detached: true, stdio: 'ignore' }).unref();
+  } catch { /* egal */ }
 }
 
 async function step(name, fn, journal) {
@@ -74,8 +82,12 @@ async function main() {
 
     // Ohne gültige Anmeldung scheitert jeder Artikel. Dann gleich abbrechen,
     // mit einer Meldung, die im Protokoll und in der App auffällt.
-    const { detectProvider, claudeAngemeldet, anmeldungsFehler } = await import('./llm.mjs');
-    if (detectProvider() === 'claude-cli' && (await claudeAngemeldet()) === false) throw anmeldungsFehler();
+    // Mit Dauer-Token wird einfach versucht, ein Fehlversuch kostet nichts.
+    const { detectProvider, claudeAngemeldet, anmeldungsFehler, dauerTokenVorhanden } = await import('./llm.mjs');
+    if (detectProvider() === 'claude-cli' && !dauerTokenVorhanden() && (await claudeAngemeldet()) === false) {
+      appOeffnen();
+      throw anmeldungsFehler();
+    }
 
     const topics = await discover(proTag);
     const state = loadState();
@@ -98,6 +110,7 @@ async function main() {
     }
     state.lastRun = new Date().toISOString();
     saveState(state);
+    if (abbruch) appOeffnen();
     if (abbruch && !n) throw abbruch;
     if (abbruch) journal.push(`       ! ${abbruch.message}`);
     return n;

@@ -11,7 +11,7 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ROOT, paths, loadConfig, readPosts, log } from '../util.mjs';
-import { schaetzung, modellEinstellung, claudeAngemeldet, claudeBinaer } from '../llm.mjs';
+import { schaetzung, modellEinstellung, claudeAngemeldet, claudeBinaer, dauerTokenVorhanden, dauerTokenSpeichern, dauerTokenLoeschen, claudeTesten } from '../llm.mjs';
 import { loadPerformance } from '../performance.mjs';
 import { loadWeights } from '../learn.mjs';
 import { offeneAenderungen, veroeffentlichen } from '../veroeffentlichen.mjs';
@@ -229,6 +229,7 @@ async function status() {
     gewichte,
     aufgabe: geplanteAufgabe(),
     claudeAngemeldet: await claudeStatus(),
+    dauerToken: dauerTokenVorhanden(),
     live: await liveStatus(site),
     veroeffentlichung: offeneAenderungen(),
     pinterest: (() => {
@@ -311,7 +312,7 @@ function erzeugen(sende, anzahl) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
-  const aktionen = ['/api/erzeugen', '/api/veroeffentlichen', '/api/pinterest', '/api/pinterest-ordner', '/api/einstellungen', '/api/besucher-verbinden', '/api/besucher-trennen', '/api/claude-anmelden'];
+  const aktionen = ['/api/erzeugen', '/api/veroeffentlichen', '/api/pinterest', '/api/pinterest-ordner', '/api/einstellungen', '/api/besucher-verbinden', '/api/besucher-trennen', '/api/claude-anmelden', '/api/claude-dauerhaft', '/api/claude-token'];
   const istAktion = aktionen.includes(url.pathname);
 
   if (!vertrauenswuerdig(req, istAktion)) {
@@ -401,6 +402,30 @@ const server = http.createServer(async (req, res) => {
 
     // Öffnet ein sichtbares Konsolenfenster mit "claude auth login". Die
     // Anmeldung selbst erledigst du dort im Browser, die App sieht davon nichts.
+    // Öffnet ein Fenster mit "claude setup-token". Dort im Browser anmelden,
+    // dann zeigt das Fenster den Token, den man in der App einfügt.
+    if (url.pathname === '/api/claude-dauerhaft') {
+      spawn('cmd.exe', ['/k', claudeBinaer(), 'setup-token'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+      return jsonAntwort(res, { ok: true });
+    }
+
+    // Speichert den Token außerhalb des Projekts und prüft ihn mit einem
+    // winzigen echten Aufruf. Klappt der nicht, wird er wieder gelöscht.
+    if (url.pathname === '/api/claude-token') {
+      let eingabe;
+      try { eingabe = await jsonKoerper(req); } catch { return jsonAntwort(res, { fehler: 'Ungültige Eingabe' }, 400); }
+      if (!dauerTokenSpeichern(eingabe.token)) {
+        return jsonAntwort(res, { fehler: 'Das sieht nicht nach dem Token aus. Er beginnt mit sk-ant- und ist eine lange Zeichenkette ohne Leerzeichen.' }, 400);
+      }
+      const test = await claudeTesten();
+      if (!test.ok) {
+        dauerTokenLoeschen();
+        return jsonAntwort(res, { fehler: `Claude hat den Token nicht angenommen: ${test.fehler}` }, 400);
+      }
+      anmeldung = { wert: null, zeit: 0 };
+      return jsonAntwort(res, { ok: true });
+    }
+
     if (url.pathname === '/api/claude-anmelden') {
       spawn('cmd.exe', ['/k', claudeBinaer(), 'auth', 'login'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
       anmeldung = { wert: null, zeit: 0 };
