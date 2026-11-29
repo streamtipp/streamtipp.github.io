@@ -145,7 +145,7 @@ footer{margin-top:1.6rem;color:var(--gedaempft);font-size:.8rem;text-align:cente
 
   <section class="karte breit alarm" id="anmeldung" hidden>
     <h2>Claude ist nicht angemeldet</h2>
-    <p style="margin:0 0 .8rem">Die Anmeldung der Claude-CLI ist abgelaufen. Solange das so ist, schreibt der Bot keine Beiträge,
+    <p id="abgelaufen_text" style="margin:0 0 .8rem">Die Anmeldung der Claude-CLI ist abgelaufen. Solange das so ist, schreibt der Bot keine Beiträge,
       auch nicht der automatische Lauf um 8:00.</p>
 
     <p style="margin:0 0 .4rem"><b>Dauerhaft lösen (empfohlen):</b> ein Token, der ein Jahr gilt, statt einer Anmeldung, die nach wenigen Wochen abläuft.</p>
@@ -573,7 +573,11 @@ async function laden() {
 
   // Anmeldung der Claude-CLI. Nur bei sicherem "nein" warnen, nicht wenn die
   // Abfrage selbst nicht klappte.
-  $('anmeldung').hidden = d.claudeAngemeldet !== false;
+  // Auch bei gültiger Anmeldung lässt sich die Karte über "Dauer-Token
+  // einrichten" öffnen, um vorzubeugen.
+  $('anmeldung').hidden = d.claudeAngemeldet !== false && !tokenKarteOffen;
+  $('abgelaufen_text').hidden = d.claudeAngemeldet !== false;
+  $('anmeldung').querySelector('h2').textContent = d.claudeAngemeldet === false ? 'Claude ist nicht angemeldet' : 'Dauer-Token für Claude einrichten';
 
   // Automatik
   const t = d.aufgabe;
@@ -586,6 +590,7 @@ async function laden() {
       + reihe('Beiträge pro Tag', Number(d.site.proTag || 0))
       + reihe('Automatisch hochladen', d.site.autopush ? 'an' : 'aus')
       + reihe('Affiliate-Links', d.site.affiliateAktiv ? 'an' : 'aus')
+      + reihe('Claude-Anmeldung', d.dauerToken ? 'Dauer-Token, gilt ein Jahr' : 'läuft nach Wochen ab · <a href="#" id="token_karte">Dauer-Token einrichten</a>')
     : '<p class="leer">Keine geplante Aufgabe gefunden. Einrichten mit dem Skript im Ordner scripts.</p>';
 
   // Neueste
@@ -719,6 +724,16 @@ $('starten').onclick = () => erzeugen(Math.max(1, Math.min(50, Number($('anzahl'
 $('anzahl').oninput = schaetzen;
 $('neuladen').onclick = () => { laden(); schaetzen(); besucherLaden(true); };
 
+let tokenKarteOffen = false;
+document.addEventListener('click', (ev) => {
+  if (ev.target && ev.target.id === 'token_karte') {
+    ev.preventDefault();
+    tokenKarteOffen = true;
+    $('anmeldung').hidden = false;
+    $('anmeldung').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+});
+
 $('token_erzeugen').onclick = async () => {
   try {
     await fetch('/api/claude-dauerhaft', { method: 'POST', headers: { 'x-streamtipp': '1' } });
@@ -743,6 +758,7 @@ $('token_speichern').onclick = async () => {
     if (!r.ok || e.fehler) throw new Error(e.fehler || 'HTTP ' + r.status);
     $('claude_token').value = '';
     $('token_hinweis').textContent = 'Gespeichert und geprüft. Der Bot schreibt ab jetzt wieder.';
+    tokenKarteOffen = false;
     laden();
   } catch (err) {
     $('token_hinweis').textContent = err.message;
