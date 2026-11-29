@@ -744,7 +744,7 @@ $('token_erzeugen').onclick = async () => {
 };
 
 $('token_speichern').onclick = async () => {
-  const token = $('claude_token').value.trim();
+  const token = $('claude_token').value.replace(/\s+/g, '');
   if (!token) { $('token_hinweis').textContent = 'Bitte zuerst den Token einfügen.'; return; }
   $('token_speichern').disabled = true;
   $('token_hinweis').textContent = 'Prüfe den Token mit einem kurzen Test bei Claude …';

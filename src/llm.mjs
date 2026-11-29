@@ -86,7 +86,9 @@ function dauerToken() {
 export const dauerTokenVorhanden = () => Boolean(dauerToken());
 
 export function dauerTokenSpeichern(token) {
-  const t = String(token || '').trim();
+  // Das Konsolenfenster bricht den langen Token um. Beim Kopieren kommen
+  // dadurch Leerzeichen oder Zeilenumbrüche mit, die gehören nicht dazu.
+  const t = String(token || '').replace(/\s+/g, '');
   if (!TOKEN_FORM.test(t)) return false;
   fs.mkdirSync(PRIVAT, { recursive: true });
   fs.writeFileSync(DAUERTOKEN, t, { mode: 0o600 });
